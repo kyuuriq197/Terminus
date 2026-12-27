@@ -19,6 +19,8 @@ def main() -> None:
     assert "/Users/" not in project
     assert "../sources/krw" in project
     assert "../sources/kaslr" in project
+    assert "read_s5_template.hwx in Resources" in project
+    assert "zero_s5_template.hwx in Resources" in project
     assert "kaslr_slide.c in Sources" in project
     assert "grabkernel.m in Sources" in project
     assert (KRW / "krw.m").is_file()
