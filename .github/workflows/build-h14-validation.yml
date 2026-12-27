@@ -6,9 +6,10 @@ on:
       runner:
         description: Runner label
         required: true
-        default: macos-26
+        default: macos-26-intel
         type: choice
         options:
+          - macos-26-intel
           - macos-26
           - macos-15
 
