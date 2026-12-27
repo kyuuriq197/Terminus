@@ -1,0 +1,79 @@
+name: Build Terminus IPA (single job)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  terminus:
+    name: Terminus IPA
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Select Xcode 27.2
+        shell: bash
+        run: |
+          set -euxo pipefail
+          ls -d /Applications/Xcode*.app || true
+          for p in /Applications/Xcode_27.2.app /Applications/Xcode_27.2.0.app /Applications/Xcode_27.3.app; do
+            if [ -d "$p" ]; then sudo xcode-select -s "$p"; break; fi
+          done
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Build Terminus.app (Release, arm64e, unsigned)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          xcodebuild \
+            -project Terminus.xcodeproj \
+            -target Terminus \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            clean build
+
+      - name: Package Terminus unsigned IPA
+        shell: bash
+        run: |
+          set -euxo pipefail
+          APP="$(find build -type d -name 'Terminus.app' -path '*Release-iphoneos*' -print -quit)"
+          test -n "$APP"
+          echo "APP=$APP"
+          ls -la "$APP"
+          test -f "$APP/Terminus"
+          test -f "$APP/Info.plist"
+          test -f "$APP/read_s5_template.hwx"
+          test -f "$APP/zero_s5_template.hwx"
+          rm -rf Payload Terminus-unsigned.ipa Terminus-unsigned.ipa.sha256
+          mkdir -p Payload
+          cp -R "$APP" Payload/Terminus.app
+          zip -qry Terminus-unsigned.ipa Payload
+          shasum -a 256 Terminus-unsigned.ipa | tee Terminus-unsigned.ipa.sha256
+          unzip -Z1 Terminus-unsigned.ipa > terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/Terminus' terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/Info.plist' terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/read_s5_template.hwx' terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/zero_s5_template.hwx' terminus-ipa-entries.txt
+          unzip -l Terminus-unsigned.ipa | head -n 80
+
+      - name: Upload Terminus IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Terminus-unsigned-ipa
+          path: |
+            Terminus-unsigned.ipa
+            Terminus-unsigned.ipa.sha256
+          if-no-files-found: error
