@@ -1,0 +1,154 @@
+name: Build Terminus + Demo IPA (H14 validation, Xcode 26 ABI shim)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        required: true
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+
+permissions:
+  contents: read
+
+jobs:
+  h14-validation:
+    name: Terminus + Demo IPA (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euxo pipefail
+          ls -d /Applications/Xcode*.app || true
+          chosen=""
+          for v in 26.6 26.5 26.4.1 26.4 26.3 26.2 26.1.1 26.1 26.0.1 26.0 26; do
+            for p in "/Applications/Xcode_${v}.app" "/Applications/Xcode_${v}.0.app"; do
+              if [ -d "$p" ]; then sudo xcode-select -s "$p"; chosen="$p"; break 2; fi
+            done
+          done
+          if [ -z "$chosen" ] && [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcode-select -p
+          xcodebuild -version
+          SDKVER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "SDKVER=$SDKVER" >> "$GITHUB_ENV"
+
+      - name: Static audits
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 tests/audit_static.py
+          python3 demo/tests/audit_static.py
+
+      - name: Create HOST_VM_INFO64 ABI compatibility shim
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cat > "$RUNNER_TEMP/terminus_vm_compat.h" <<'EOF'
+          #ifndef TERMINUS_VM_COMPAT_H
+          #define TERMINUS_VM_COMPAT_H
+          #include <stdint.h>
+          #include <mach/mach.h>
+          #include <mach/vm_statistics.h>
+          #undef HOST_VM_INFO64_COUNT
+          #define HOST_VM_INFO64_COUNT 0x68
+          typedef struct { uint32_t words[HOST_VM_INFO64_COUNT]; } terminus_vm_statistics64_t;
+          #define vm_statistics64_data_t terminus_vm_statistics64_t
+          #endif
+          EOF
+          cat "$RUNNER_TEMP/terminus_vm_compat.h"
+
+      - name: Build Terminus.app (Release, arm64e, unsigned)
+        shell: bash
+        env:
+          SHIM: ${{ runner.temp }}/terminus_vm_compat.h
+        run: |
+          set -euxo pipefail
+          xcodebuild \
+            -project Terminus.xcodeproj \
+            -target Terminus \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET="$SDKVER" \
+            OTHER_CFLAGS="-include $SHIM" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            clean build
+
+      - name: Build Demo.app (Release, arm64e, unsigned)
+        shell: bash
+        env:
+          SHIM: ${{ runner.temp }}/terminus_vm_compat.h
+        run: |
+          set -euxo pipefail
+          xcodebuild \
+            -project demo/Demo.xcodeproj \
+            -target Demo \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET="$SDKVER" \
+            OTHER_CFLAGS="-include $SHIM" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            clean build
+
+      - name: Package unsigned IPAs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          TERM_APP="$(find build -type d -name 'Terminus.app' -path '*Release-iphoneos*' -print -quit)"
+          DEMO_APP="$(find demo/build build -type d -name 'Demo.app' -path '*Release-iphoneos*' -print -quit)"
+          test -n "$TERM_APP"
+          test -n "$DEMO_APP"
+          rm -rf Payload Terminus-H14-validation-unsigned.ipa Demo-H14-validation-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$TERM_APP" Payload/Terminus.app
+          zip -qry Terminus-H14-validation-unsigned.ipa Payload
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$DEMO_APP" Payload/Demo.app
+          zip -qry Demo-H14-validation-unsigned.ipa Payload
+          shasum -a 256 Terminus-H14-validation-unsigned.ipa Demo-H14-validation-unsigned.ipa | tee sha256.txt
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "runner_label=${{ inputs.runner }}"
+            echo "xcode=$(xcodebuild -version | tr '\n' ' ')"
+            echo "sdk=$SDKVER"
+            echo "shim=HOST_VM_INFO64_COUNT=0x68, sizeof(vm_statistics64_data_t)=0x1a0"
+            echo "NOTE=Demo on iPhone14,5/24B156 runs an explicit H14 carrier proof only; no RemoteCall offsets exist for this device"
+          } > build-info.txt
+          cat build-info.txt
+          unzip -l Demo-H14-validation-unsigned.ipa | head -n 40
+
+      - name: Upload unsigned IPAs
+        uses: actions/upload-artifact@v7
+        with:
+          name: H14-validation-unsigned-IPAs
+          path: |
+            Terminus-H14-validation-unsigned.ipa
+            Demo-H14-validation-unsigned.ipa
+            sha256.txt
+            build-info.txt
+          if-no-files-found: error

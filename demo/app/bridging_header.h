@@ -11,6 +11,7 @@ typedef NS_ENUM(NSInteger, DemoPhase) {
     DemoPhaseFailed = 6,
     DemoPhaseRemoteCall2 = 7,  // remotecall'ing... (2/3)
     DemoPhaseRemoteCall3 = 8,  // remotecall'ing... (3/3)
+    DemoPhaseH14ProbePass = 9, // H14 validation proof passed; app stays open
 };
 
 /// Runs KASLR + the kernel exploit (via the KRW engine) and then the RemoteCall

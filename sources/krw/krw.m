@@ -23,6 +23,12 @@
 #import <unistd.h>
 
 static NSString *const KRWErrorDomain = @"com.0xjohnny.krw";
+// Fail-closed by default. Only an explicit validation harness may arm this.
+static BOOL gKRWAllowUnvalidatedH14 = NO;
+
+void krw_allow_unvalidated_h14_for_validation(void) {
+    gKRWAllowUnvalidatedH14 = YES;
+}
 
 static const uint64_t kScratchChildAOffset = 0x800ULL;
 static const uint64_t kScratchChildBOffset = 0xa00ULL;
@@ -1494,9 +1500,12 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     // this profile until hardware validation is recorded in the source.
     if ([machine isEqualToString:@"iPhone14,5"] &&
         [build isEqualToString:@"24B156"]) {
-        return [self fail:
-            @"KRW disabled for unvalidated iPhone14,5/24B156 candidate: zero64 model load completed without a verified store; no kernel I/O was started"
-                         code:17 error:error];
+        if (!gKRWAllowUnvalidatedH14) {
+            return [self fail:
+                @"KRW disabled for unvalidated iPhone14,5/24B156 candidate: zero64 model load completed without a verified store; no kernel I/O was started"
+                             code:17 error:error];
+        }
+        [self emit:@"WARNING: H14 hardware-validation mode; carrier admission and proof are unverified, ANE may hang or kernel may panic"];
     }
 
     uint64_t scratch = 0;

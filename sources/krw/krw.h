@@ -60,6 +60,11 @@ typedef struct {
 /// and stops ANE.
 /// Public buffer reads and writes then use the socket in chunks of at most
 /// eight bytes, with write readback and rollback on failure.
+/// Explicit opt-in for on-device bring-up validation of the unvalidated
+/// iPhone14,5 / 24B156 H14 carrier candidate. Default behavior stays fail-closed.
+/// Only hardware RUN TESTS proof can promote this candidate to a supported row.
+FOUNDATION_EXPORT void krw_allow_unvalidated_h14_for_validation(void);
+
 FOUNDATION_EXPORT int krw_init(krw_log_block_t _Nullable logger);
 FOUNDATION_EXPORT int krw_deinit(void);
 FOUNDATION_EXPORT int krw_kreadbuf(uint64_t kaddr,

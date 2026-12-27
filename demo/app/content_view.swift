@@ -12,6 +12,7 @@ struct ContentView: View {
         case failed = 6
         case remote2 = 7       // remotecall'ing... (2/3)
         case remote3 = 8       // remotecall'ing... (3/3)
+        case h14ProbePass = 9  // H14 carrier validation proof passed
     }
 
     @State private var phase: Phase = .idle
@@ -27,15 +28,17 @@ struct ContentView: View {
         case .remote2: return "remotecalling... (2/3)"
         case .remote3: return "remotecalling... (3/3)"
         case .done: return "done!"
+        case .h14ProbePass: return "H14 PROBE PASS — see Demo.log"
         }
     }
 
     private var isEnabled: Bool {
-        phase == .idle || phase == .done || phase == .failed
+        phase == .idle || phase == .done || phase == .failed ||
+            phase == .h14ProbePass
     }
 
     private var isBlue: Bool {
-        phase == .idle || phase == .done
+        phase == .idle || phase == .done || phase == .h14ProbePass
     }
 
     var body: some View {
