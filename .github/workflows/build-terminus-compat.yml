@@ -1,0 +1,125 @@
+name: Build Terminus IPA (macOS 26 + SDK ABI shim)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  terminus:
+    name: Terminus IPA (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Select Xcode 26.6
+        shell: bash
+        run: |
+          set -euxo pipefail
+          ls -d /Applications/Xcode*.app || true
+          for p in /Applications/Xcode_26.6.app /Applications/Xcode_26.6.0.app /Applications/Xcode.app; do
+            if [ -d "$p" ]; then sudo xcode-select -s "$p"; break; fi
+          done
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Create HOST_VM_INFO64 ABI compatibility shim
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cat > "$RUNNER_TEMP/terminus_vm_compat.h" <<'EOF'
+          #ifndef TERMINUS_VM_COMPAT_H
+          #define TERMINUS_VM_COMPAT_H
+          #include <stdint.h>
+          #include <mach/mach.h>
+          #include <mach/vm_statistics.h>
+          /*
+           * Build-only shim for Xcode 26.x / iOS 26.5 SDK.
+           *
+           * The 24B156 (iOS 27.2.1) kernel returns the 0x68-natural_t-word
+           * (0x1a0-byte) HOST_VM_INFO64 payload. Xcode 26.x SDK headers still
+           * describe the pre-24B156 smaller vm_statistics64 layout, which trips
+           * the compile-time layout asserts in sources/krw/krw.m even though
+           * krw.m never reads individual struct fields. Pin the runtime ABI
+           * constants and give the type the 24B156 size without modifying the
+           * checked-out source tree.
+           */
+          #undef HOST_VM_INFO64_COUNT
+          #define HOST_VM_INFO64_COUNT 0x68
+          typedef struct { uint32_t words[HOST_VM_INFO64_COUNT]; } terminus_vm_statistics64_t;
+          #define vm_statistics64_data_t terminus_vm_statistics64_t
+          #endif
+          EOF
+          cat "$RUNNER_TEMP/terminus_vm_compat.h"
+
+      - name: Build Terminus.app (Release, arm64e, unsigned)
+        shell: bash
+        env:
+          SHIM: ${{ runner.temp }}/terminus_vm_compat.h
+        run: |
+          set -euxo pipefail
+          xcodebuild \
+            -project Terminus.xcodeproj \
+            -target Terminus \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=26.5 \
+            OTHER_CFLAGS="-include $SHIM" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            clean build
+
+      - name: Package Terminus unsigned IPA
+        shell: bash
+        run: |
+          set -euxo pipefail
+          APP="$(find build -type d -name 'Terminus.app' -path '*Release-iphoneos*' -print -quit)"
+          test -n "$APP"
+          echo "APP=$APP"
+          ls -la "$APP"
+          test -f "$APP/Terminus"
+          test -f "$APP/Info.plist"
+          test -f "$APP/read_s5_template.hwx"
+          test -f "$APP/zero_s5_template.hwx"
+          rm -rf Payload Terminus-unsigned.ipa Terminus-unsigned.ipa.sha256
+          mkdir -p Payload
+          cp -R "$APP" Payload/Terminus.app
+          zip -qry Terminus-unsigned.ipa Payload
+          shasum -a 256 Terminus-unsigned.ipa | tee Terminus-unsigned.ipa.sha256
+          unzip -Z1 Terminus-unsigned.ipa > terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/Terminus' terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/Info.plist' terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/read_s5_template.hwx' terminus-ipa-entries.txt
+          grep -Fx 'Payload/Terminus.app/zero_s5_template.hwx' terminus-ipa-entries.txt
+          unzip -l Terminus-unsigned.ipa | head -n 80
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "xcode=$(xcodebuild -version | tr '\n' ' ')"
+            echo "sdk=$(xcrun --sdk iphoneos --show-sdk-version)"
+            echo "runner=$RUNNER_NAME"
+            echo "deployment_target=26.5"
+            echo "shim=HOST_VM_INFO64_COUNT=0x68, sizeof(vm_statistics64_data_t)=0x1a0"
+            echo "source_tree=unmodified checkout; ABI shim injected via OTHER_CFLAGS=-include"
+          } > build-info.txt
+          cat build-info.txt
+
+      - name: Upload Terminus IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Terminus-unsigned-ipa
+          path: |
+            Terminus-unsigned.ipa
+            Terminus-unsigned.ipa.sha256
+            build-info.txt
+          if-no-files-found: error
