@@ -20,10 +20,12 @@ static NSString *SystemValue(const char *name)
 @interface TerminusViewController : UIViewController
 @property(nonatomic) UITextView *output;
 @property(nonatomic) UIButton *runButton;
+@property(nonatomic) UIButton *validateH14Button;
 @property(nonatomic) NSMutableArray<NSString *> *pendingLogs;
 @property(nonatomic) BOOL logFlushPending;
 @property(nonatomic) BOOL running;
 @property(nonatomic) BOOL autoStarted;
+@property(nonatomic) BOOL h14ValidationRequested;
 @end
 
 @implementation TerminusViewController
@@ -61,8 +63,31 @@ static NSString *SystemValue(const char *name)
     [self.runButton addTarget:self action:@selector(run)
              forControlEvents:UIControlEventTouchUpInside];
 
+    self.validateH14Button = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.validateH14Button.translatesAutoresizingMaskIntoConstraints = NO;
+    self.validateH14Button.backgroundColor = UIColor.systemOrangeColor;
+    self.validateH14Button.tintColor = UIColor.blackColor;
+    self.validateH14Button.titleLabel.font = [UIFont monospacedSystemFontOfSize:13
+                                                                       weight:UIFontWeightSemibold];
+    [self.validateH14Button setTitle:@"VALIDATE H14 (UNPROVEN)"
+                            forState:UIControlStateNormal];
+    [self.validateH14Button addTarget:self action:@selector(requestH14Validation)
+                     forControlEvents:UIControlEventTouchUpInside];
+
+    BOOL h14Candidate =
+        [SystemValue("hw.machine") isEqualToString:@"iPhone14,5"] &&
+        [SystemValue("kern.osversion") isEqualToString:@"24B156"];
+    UIStackView *buttons = [UIStackView new];
+    buttons.translatesAutoresizingMaskIntoConstraints = NO;
+    buttons.axis = UILayoutConstraintAxisVertical;
+    buttons.spacing = 8;
+    if (h14Candidate) {
+        [buttons addArrangedSubview:self.validateH14Button];
+    }
+    [buttons addArrangedSubview:self.runButton];
+
     [self.view addSubview:self.output];
-    [self.view addSubview:self.runButton];
+    [self.view addSubview:buttons];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [self.output.topAnchor constraintEqualToAnchor:safe.topAnchor],
@@ -70,13 +95,37 @@ static NSString *SystemValue(const char *name)
                                                   constant:12],
         [self.output.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor
                                                    constant:-12],
-        [self.output.bottomAnchor constraintEqualToAnchor:self.runButton.topAnchor],
-        [self.runButton.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
-        [self.runButton.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
-        [self.runButton.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor
-                                                    constant:-10],
+        [self.output.bottomAnchor constraintEqualToAnchor:buttons.topAnchor],
+        [buttons.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
+        [buttons.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
+        [buttons.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor
+                                            constant:-10],
         [self.runButton.heightAnchor constraintEqualToConstant:44],
+        [self.validateH14Button.heightAnchor constraintEqualToConstant:44],
     ]];
+}
+
+- (void)requestH14Validation
+{
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:
+        @"Validate unproven H14 carrier"
+        message:@"iPhone14,5/24B156 is a static bring-up candidate. Its H14 "
+                @"carriers have never been run on hardware; ANE may hang or "
+                @"the kernel may panic. Continue with RUN TESTS?"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                             style:UIAlertActionStyleCancel
+                                           handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Validate anyway"
+                                             style:UIAlertActionStyleDestructive
+                                           handler:^(UIAlertAction *action) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.h14ValidationRequested = YES;
+        [strongSelf run];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -152,6 +201,10 @@ static NSString *SystemValue(const char *name)
 - (void)run
 {
     if (self.running) return;
+    if (self.h14ValidationRequested ||
+        [NSProcessInfo.processInfo.arguments containsObject:@"--allow-unvalidated-h14"]) {
+        krw_allow_unvalidated_h14_for_validation();
+    }
     self.running = YES;
     self.runButton.enabled = NO;
     self.output.text = self.headerText;

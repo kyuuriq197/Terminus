@@ -51,6 +51,8 @@ def main() -> None:
     assert "@interface KRWContext" not in public
     assert "@interface KRWContext" in private
     assert 'setTitle:@"RUN TESTS"' in app
+    assert 'setTitle:@"VALIDATE H14 (UNPROVEN)"' in app
+    assert "krw_allow_unvalidated_h14_for_validation();" in app
     assert "status = krw_run_probe();" in app
     assert "static int RunProofLocked(void)" in api
     proof_api = api[
